@@ -16,6 +16,8 @@ declare_id!("BDXpeUsLi2xRcTeuKS9ZeZVKQVKZWYsVQCh1sPxPGSQ9");
 #[program]
 pub mod christmas_box {
 
+    use anchor_lang::system_program::{transfer, Transfer};
+
     use super::*;
 
     pub fn create_box(
@@ -38,7 +40,15 @@ pub mod christmas_box {
         christmas_box.recipient = ctx.accounts.recipient.key();
         christmas_box.bump = ctx.bumps.christmas_box;
 
-        
+        let cpi_accounts = Transfer {
+            from: ctx.accounts.sender.to_account_info(),
+            to: ctx.accounts.christmas_box.to_account_info(),
+        };
+
+        let cpi_context = CpiContext::new(ctx.accounts.system_program.key(), cpi_accounts);
+
+        transfer(cpi_context, amount)?;
+
         Ok(())
     }
 }

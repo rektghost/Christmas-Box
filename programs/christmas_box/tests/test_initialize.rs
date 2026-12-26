@@ -1,78 +1,105 @@
-
 use {
     anchor_lang::{
-        prelude::Pubkey,
-        solana_program::{instruction::Instruction, system_program},
+        prelude::{Pubkey, SolanaSysvar},
+        solana_program::{clock::Clock, instruction::Instruction, system_program},
         AccountDeserialize, InstructionData, ToAccountMetas,
     },
-    litesvm::LiteSVM,
+    litesvm::{types::TransactionResult, LiteSVM},
     solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
     solana_signer::Signer,
     solana_transaction::versioned::VersionedTransaction,
 };
 
-#[test]
-fn test_initialize() {
+fn send_create_box(mut svm: LiteSVM, amount: u64, seconds_from_now: i64) -> TransactionResult {
     let program_id = christmas_box::id();
-    let payer = Keypair::new();
-    let counter = Pubkey::find_program_address(
-        &[christmas_box::constants::COUNTER_SEED],
-        &program_id,
-    )
-    .0;
-    let mut svm = LiteSVM::new();
-    let bytes = include_bytes!(concat!(
-        env!("CARGO_TARGET_TMPDIR"),
-        "/../deploy/christmas_box.so"
-    ));
-    svm.add_program(program_id, bytes).unwrap();
-    svm.airdrop(&payer.pubkey(), 1_000_000_000).unwrap();
+    let bytes = include_bytes!("../../../target/deploy/christmas_box.so");
 
-    let instruction = Instruction::new_with_bytes(
+    svm.add_program(program_id, bytes).unwrap();
+
+    let sender = Keypair::new();
+    svm.airdrop(&sender.pubkey(), 1_000_000_000).unwrap();
+
+    let recipient = Keypair::new().pubkey();
+    let box_id: u64 = 1;
+
+    let (box_pda, _bump) = Pubkey::find_program_address(
+        &[
+            b"christmas",
+            box_id.to_le_bytes().as_ref(),
+            sender.pubkey().as_ref(),
+            recipient.as_ref(),
+        ],
+        &program_id,
+    );
+
+    let ix = Instruction {
         program_id,
-        &christmas_box::instruction::Initialize {}.data(),
-        christmas_box::accounts::Initialize {
-            payer: payer.pubkey(),
-            counter,
+        data: christmas_box::instruction::CreateBox {
+            box_id,
+            amount,
+            unlock_time: seconds_from_now,
+        }
+        .data(),
+        accounts: christmas_box::accounts::CreateBox {
+            sender: sender.pubkey(),
+            recipient: recipient,
+            christmas_box: box_pda,
             system_program: system_program::ID,
         }
         .to_account_metas(None),
+    };
+
+    let block_hash = svm.latest_blockhash();
+    let msg = Message::new_with_blockhash(&[ix], Some(&sender.pubkey()), &block_hash);
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&sender]).unwrap();
+
+    svm.send_transaction(tx)
+}
+
+#[test]
+fn create_box() {
+    let svm = LiteSVM::new();
+    let clock = svm.get_sysvar::<Clock>();
+    let unlock_time = clock.unix_timestamp + 60;
+
+    let result = send_create_box(svm, 5_000_000, unlock_time);
+
+    assert!(result.is_ok(), "{:?}", result)
+}
+
+#[test]
+fn fail_on_zero_amount() {
+    let svm = LiteSVM::new();
+    let clock = svm.get_sysvar::<Clock>();
+    let unlock_time = clock.unix_timestamp + 60;
+
+    let err = send_create_box(svm, 0, unlock_time).unwrap_err();
+
+    assert!(
+        err.meta
+            .logs
+            .iter()
+            .any(|log| log.contains("Amount must be greater than zero")),
+        "{:?}",
+        err.meta.logs
     );
+}
 
-    let blockhash = svm.latest_blockhash();
-    let msg = Message::new_with_blockhash(&[instruction], Some(&payer.pubkey()), &blockhash);
-    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer]).unwrap();
+#[test]
+fn fail_on_invalid_unlock_time() {
+    let svm = LiteSVM::new();
+    let clock = svm.get_sysvar::<Clock>();
+    let unlock_time = clock.unix_timestamp - 86_400;
 
-    let res = svm.send_transaction(tx);
-    assert!(res.is_ok());
+    let err = send_create_box(svm, 0, unlock_time).unwrap_err();
 
-    let counter_account = svm.get_account(&counter).unwrap();
-    let mut data: &[u8] = &counter_account.data;
-    let counter_state = christmas_box::state::Counter::try_deserialize(&mut data).unwrap();
-    assert_eq!(counter_state.count, 0);
-    assert_eq!(counter_state.authority, payer.pubkey());
-
-    let instruction = Instruction::new_with_bytes(
-        program_id,
-        &christmas_box::instruction::Increment {}.data(),
-        christmas_box::accounts::Increment {
-            counter,
-            authority: payer.pubkey(),
-        }
-        .to_account_metas(None),
+     assert!(
+        err.meta
+            .logs
+            .iter()
+            .any(|log| log.contains("Unlock time must exceed current time")),
+        "{:?}",
+        err.meta.logs
     );
-
-    let blockhash = svm.latest_blockhash();
-    let msg = Message::new_with_blockhash(&[instruction], Some(&payer.pubkey()), &blockhash);
-    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[&payer]).unwrap();
-
-    let res = svm.send_transaction(tx);
-    assert!(res.is_ok());
-
-    let counter_account = svm.get_account(&counter).unwrap();
-    let mut data: &[u8] = &counter_account.data;
-    let counter_state = christmas_box::state::Counter::try_deserialize(&mut data).unwrap();
-    assert_eq!(counter_state.count, 1);
-    assert_eq!(counter_state.authority, payer.pubkey());
 }
