@@ -5,5 +5,9 @@ pub enum BoxError {
     #[msg("Amount must be greater than zero")]
     NonZeroAmount,
     #[msg("Unlock time must exceed current time")]
-    InvalidUnlockTime
+    InvalidUnlockTime,
+    #[msg("Wrong Recipient")]
+    WrongRecipient,
+    #[msg("Christmas box still locked")]
+    StillLocked
 }

@@ -51,4 +51,14 @@ pub mod christmas_box {
 
         Ok(())
     }
+
+    pub fn open_box(ctx: Context<OpenBox>) -> Result<()> {
+        let current_time = Clock::get()?.unix_timestamp;
+
+        require!(
+            ctx.accounts.christmas_box.unlock_time <= current_time, BoxError::StillLocked
+        );
+        
+        Ok(())
+    }
 }
