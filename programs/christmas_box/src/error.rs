@@ -1,0 +1,9 @@
+use anchor_lang::prelude::*;
+
+#[error_code]
+pub enum BoxError {
+    #[msg("Amount must be greater than zero")]
+    NonZeroAmount,
+    #[msg("Unlock time must exceed current time")]
+    InvalidUnlockTime
+}
