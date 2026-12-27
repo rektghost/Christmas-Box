@@ -56,7 +56,19 @@ pub mod christmas_box {
         let current_time = Clock::get()?.unix_timestamp;
 
         require!(
-            ctx.accounts.christmas_box.unlock_time <= current_time, BoxError::StillLocked
+            ctx.accounts.christmas_box.unlock_time <= current_time,
+            BoxError::StillLocked
+        );
+
+        Ok(())
+    }
+
+    pub fn cancel_box(ctx: Context<CancelBox>) -> Result<()> {
+        let current_time = Clock::get()?.unix_timestamp;
+
+        require!(
+            ctx.accounts.christmas_box.unlock_time > current_time,
+            BoxError::AlreadyUnlocked
         );
         
         Ok(())
